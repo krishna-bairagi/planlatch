@@ -12,11 +12,14 @@
  *   - `planlatch backend` traps `SIGINT`/`SIGTERM` to call `backend.stop()` and `store.close()` cleanly!
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import {
+  auditHclSource,
   auditPlan,
+  buildHclAuditSarif,
   buildPlanAuditSarif,
+  buildPlanLatchOtlpTrace,
   buildSyntheticBinaryPlanZip,
   CLEAN_EXPAND_SCENARIO,
   computeRedactedStateMerkle,
@@ -28,12 +31,13 @@ import {
   isOpenTofuEncryptedEnvelopeText,
   signPlanCapabilityToken,
   verifyPlanCapabilityToken,
+  type HclAuditFinding,
   type LineageLockFile,
+  type SignedPlanCapabilityToken,
   type TfPlanJson,
   type TfProviderSchemaJson,
   type TfStateJson,
 } from "@planlatch/core";
-import { join } from "node:path";
 import {
   approvePlanArtifact,
   executeApprovedApply,
@@ -42,12 +46,12 @@ import {
   pinBinaryPlanFile,
   PlanLatchHttpBackend,
   PlanLatchStore,
+  runStdioMcpServer,
   writeApproverKeyFile,
   writeSecretFileAtomic,
 } from "@planlatch/daemon";
-import type { SignedPlanCapabilityToken } from "@planlatch/core";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const BOOLEAN_FLAGS = new Set(["json", "strict", "stdin", "help", "version", "lineage-only", "force-override", "dry-run", "force", "allow-custom-bin"]);
 const VALUE_FLAGS = new Set([
   "cmd",
@@ -122,6 +126,9 @@ Usage:
   planlatch keygen [--out <approver.key.json>]          Generate 0600 Ed25519 approver keypair & print pinned 64-hex fingerprint
   planlatch check <plan.bin|plan.json|-> [opts]         Audit binary .tfplan zip (+ --plan-json), JSON plan, or stdin (-)
                                                         Options: --plan-json <f> --lineage-only --state <f> --lock <f> --schema <f> --workspace <w> --sarif <out> --json --strict
+  planlatch audit-hcl <file|dir...> [opts]              Run O(n) static HCL2 IaC safety auditor on .tf/.tofu files (--sarif <out> --json --strict)
+  planlatch export-otlp <plan.json> [opts]              Export W3C OTLP/HTTP JSON trace bundle (--workspace <w> --out <file>)
+  planlatch mcp                                         Start JSON-RPC 2.0 MCP stdio server (4 IaC verification tools)
   planlatch approve <plan.bin> --plan-json <f> --key <k> Mint pinned single-use Ed25519 WYSIWYS apply capability token
                                                         Options: --workspace <w> --lock <f> --ttl <sec> --out <token.json> --force-override --reason <txt>
   planlatch apply <plan.bin> --token <t> --approver-fp <fp> Pin plan via O_NOFOLLOW, verify token, burn nonce & apply safely
@@ -427,6 +434,140 @@ export async function main(argv: string[] = process.argv.slice(2), cwd: string =
 
     if (report.verdict === "BLOCK") return 2;
     if (flags.strict === true && report.verdict === "HOLD_APPROVAL") return 2;
+    return 0;
+  }
+
+  if (cmd === "audit-hcl") {
+    const targets = positional.slice(1);
+    if (targets.length === 0) {
+      console.error("Usage: planlatch audit-hcl <file|dir...> [--sarif <out>] [--json] [--strict]");
+      return 2;
+    }
+    const MAX_HCL_FILE_BYTES = 5 * 1024 * 1024;
+    const files: string[] = [];
+    const readSafeTextFile = (p: string): string => {
+      const openFlags =
+        constants.O_RDONLY |
+        (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
+        (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+      const fd = openSync(p, openFlags);
+      try {
+        const fst = fstatSync(fd);
+        if (!fst.isFile()) throw new Error(`Refusing non-regular file: ${p}`);
+        if (fst.size > MAX_HCL_FILE_BYTES) throw new Error(`HCL file exceeds ${MAX_HCL_FILE_BYTES} bytes: ${p}`);
+        return readFileSync(fd, "utf8");
+      } finally {
+        closeSync(fd);
+      }
+    };
+
+    const collectTfFiles = (p: string, isExplicit: boolean, depth = 0): { ok: boolean; err?: string } => {
+      if (depth > 16) return { ok: false, err: `Directory nesting exceeded safe limit (16) at ${p}` };
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) {
+        return isExplicit ? { ok: false, err: `Refusing symlinked HCL target: ${p}` } : { ok: true };
+      }
+      if (st.isFile()) {
+        if (/\.(?:tf|tofu|tf\.json|tofu\.json)$/i.test(p)) {
+          files.push(p);
+          return { ok: true };
+        }
+        return isExplicit ? { ok: false, err: `Unsupported HCL target (expected .tf, .tofu, .tf.json, or .tofu.json): ${p}` } : { ok: true };
+      }
+      if (st.isDirectory()) {
+        for (const entry of readdirSync(p)) {
+          if (entry === ".terraform" || entry === "node_modules" || entry === ".git") continue;
+          const sub = collectTfFiles(join(p, entry), false, depth + 1);
+          if (!sub.ok) return sub;
+        }
+      }
+      return { ok: true };
+    };
+
+    for (const t of targets) {
+      const abs = resolve(cwd, t);
+      if (!existsSync(abs)) {
+        console.error(`HCL path not found: ${abs}`);
+        return 2;
+      }
+      const cRes = collectTfFiles(abs, true);
+      if (!cRes.ok) {
+        console.error(cRes.err);
+        return 2;
+      }
+    }
+    if (files.length === 0) {
+      console.error("Fail-closed: no .tf / .tofu / .tf.json files found in target path(s).");
+      return 2;
+    }
+
+    const allFindings: HclAuditFinding[] = [];
+    let blocksScanned = 0;
+    for (const f of files.sort()) {
+      let src: string;
+      try {
+        src = readSafeTextFile(f);
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        return 2;
+      }
+      const rel = f.startsWith(resolve(cwd) + "/") ? f.slice(resolve(cwd).length + 1) : f;
+      const r = auditHclSource(src, rel);
+      blocksScanned += r.blocksScanned;
+      allFindings.push(...r.findings);
+    }
+    const blockCount = allFindings.filter((x) => x.severity === "block").length;
+    const warnCount = allFindings.filter((x) => x.severity === "warn").length;
+    const verdict: "ALLOW" | "HOLD_APPROVAL" | "BLOCK" = blockCount > 0 ? "BLOCK" : warnCount > 0 ? "HOLD_APPROVAL" : "ALLOW";
+    const merged = { schemaVersion: "planlatch.hcl-audit.v1" as const, verdict, blocksScanned, blockCount, warnCount, findings: allFindings };
+
+    if (typeof flags.sarif === "string") {
+      const sarifOut = resolve(cwd, flags.sarif);
+      mkdirSync(dirname(sarifOut), { recursive: true });
+      writeFileSync(sarifOut, JSON.stringify(buildHclAuditSarif(merged, VERSION), null, 2) + "\n", "utf8");
+      console.log(`Wrote HCL2 SARIF 2.1.0 report to ${flags.sarif}`);
+    }
+    if (flags.json === true) {
+      console.log(JSON.stringify(merged, null, 2));
+    } else {
+      console.log(`PlanLatch HCL2 Audit: ${verdict} (files=${files.length}, blocks=${blocksScanned}, errors=${blockCount}, warns=${warnCount})`);
+      for (const f of allFindings) {
+        console.log(`  [${f.severity.toUpperCase()}] ${f.code} (${f.file}:${f.line} ${f.resource}): ${f.reason}`);
+      }
+    }
+    if (verdict === "BLOCK") return 2;
+    if (flags.strict === true && verdict === "HOLD_APPROVAL") return 2;
+    return 0;
+  }
+
+  if (cmd === "export-otlp") {
+    const target = positional[1];
+    if (!target) {
+      console.error("Usage: planlatch export-otlp <plan.json> [--workspace <w>] [--out <trace.otlp.json>]");
+      return 2;
+    }
+    const abs = resolve(cwd, target);
+    if (!existsSync(abs)) {
+      console.error(`Plan JSON not found: ${abs}`);
+      return 2;
+    }
+    const plan = JSON.parse(readFileSync(abs, "utf8")) as TfPlanJson;
+    const workspace = typeof flags.workspace === "string" ? flags.workspace : "default";
+    const rep = await auditPlan(plan, { workspace, suppressSchemaNotice: true });
+    const otlp = await buildPlanLatchOtlpTrace(rep);
+    if (typeof flags.out === "string") {
+      const outPath = resolve(cwd, flags.out);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, JSON.stringify(otlp, null, 2) + "\n", "utf8");
+      console.log(`Wrote W3C OTLP/HTTP JSON trace (${otlp.resourceSpans[0]!.scopeSpans[0]!.spans.length} spans) -> ${outPath}`);
+    } else {
+      console.log(JSON.stringify(otlp, null, 2));
+    }
+    return 0;
+  }
+
+  if (cmd === "mcp") {
+    await runStdioMcpServer();
     return 0;
   }
 

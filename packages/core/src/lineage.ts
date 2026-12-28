@@ -103,8 +103,10 @@ export function verifyLineageAgainstLock(
     return { findings };
   }
 
-  const entry = lockFile.workspaces[workspace]!;
+  const entry = lockFile.workspaces[workspace];
   if (
+    !entry ||
+    typeof entry !== "object" ||
     typeof entry.lineage !== "string" ||
     entry.lineage.trim().length === 0 ||
     typeof entry.minSerial !== "number" ||
@@ -159,8 +161,9 @@ export function verifyLineageAgainstLock(
   }
 
   // 4. Truncated / empty state amnesia check against pinned expectedResourceCountMin!
-  const managedInstances = (state.resources ?? [])
-    .filter((r) => r.mode === "managed")
+  const stateResources = Array.isArray(state.resources) ? state.resources : [];
+  const managedInstances = stateResources
+    .filter((r) => r && typeof r === "object" && r.mode === "managed")
     .reduce((sum, r) => sum + (Array.isArray(r.instances) ? r.instances.length : 0), 0);
   const minCount = typeof entry.expectedResourceCountMin === "number" && Number.isFinite(entry.expectedResourceCountMin)
     ? entry.expectedResourceCountMin
@@ -176,7 +179,9 @@ export function verifyLineageAgainstLock(
   }
 
   // 5. Protected address lock enforcement against planned deletes/replaces/forgets (checking BOTH address & previous_address!)
-  const protectedPatterns = entry.protectedAddresses ?? [];
+  const protectedPatterns = Array.isArray(entry.protectedAddresses)
+    ? entry.protectedAddresses.filter((x): x is string => typeof x === "string")
+    : [];
   if (plan && protectedPatterns.length > 0) {
     for (const rc of plan.resource_changes ?? []) {
       const actions = rc.change.actions ?? [];

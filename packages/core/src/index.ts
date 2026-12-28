@@ -9,3 +9,5 @@ export * from "./crypto.ts";
 export * from "./hooks.ts";
 export * from "./sarif.ts";
 export * from "./scenarios.ts";
+export * from "./hcl-audit.ts";
+export * from "./otlp.ts";

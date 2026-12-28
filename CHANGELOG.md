@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.2.0 — O(n) HCL2 Static IaC Auditor, W3C OTLP Exporter, MCP Server & 3rd Red-Team Hardening (2026-12-28)
+
+### Added
+- **Strictly Linear O(n) HCL2 + `.tf.json` Static IaC Safety Auditor (`auditHclSource` + `buildHclAuditSarif` + `planlatch audit-hcl --sarif`):** Audits raw `.tf`, `.tofu`, `.tf.json`, and `.tofu.json` source before `terraform plan` runs — catching local state backends, unsafe DB backup/deletion settings & omitted AWS defaults, `force_destroy`, weak KMS deletion windows, public DB exposure (`aws_vpc_security_group_ingress_rule`, `aws_security_group`, `dynamic "ingress"`, GCP Cloud SQL), dangerous `local-exec`/`remote-exec` provisioners, hardcoded secrets (on resources, `provider`, and `connection` blocks), and missing `lifecycle { prevent_destroy = true }` at 0% FPR (audits 2,000 blocks in ~7ms!).
+- **W3C OTLP/HTTP JSON Trace Exporter (`buildPlanLatchOtlpTrace` + `planlatch export-otlp`):** Completes OpenTelemetry trace observability across all 6 Flagships.
+- **Zero-Dependency JSON-RPC 2.0 MCP Server (`planlatch mcp`):** Exposes `planlatch_audit_plan`, `planlatch_audit_hcl`, `planlatch_check_hook`, and `planlatch_verify_lineage` natively over stdio for Claude Code, Cursor, Codex, and Windsurf.
+- **GitHub Action HCL2 Wiring (`action.yml`) & Live Playground HCL2 Tab:** Wired `hcl-path`/`hcl-sarif` into `action.yml` and added the live browser HCL2 Static IaC Auditor panel to `planlatch-playground`.
+
+### Security Hardening (3rd Independent Staff Red-Team Audit — 8/8 Findings Closed: 5 P0 + 3 P1)
+- Closed `P0-1` (nested quotes inside `${...}` interpolation & fail-closed unclosed syntax), `P0-2` (full operator lexing + expression folding + `!true`/`!false` 0% FPR), `P0-3` (modern `aws_vpc_security_group_ingress_rule`, `dynamic "ingress"`, GCP Cloud SQL nested blocks, AWS omitted defaults, `provider` secrets, `remote-exec` `inline`), `P0-4` (escaped `$${` & empty `${""}` secret bypasses), `P0-5` (`.tf.json` support + 0-file fail-closed + `O_NOFOLLOW` 5 MiB cap), `P1-1` (`action.yml` fail-closed `--lock` + `--frozen-lockfile`), `P1-2` (MCP 4 MiB stdio buffer cap + strict plain-object/array validation), and `P1-3` (OTLP `NaN`/`Infinity` guard & parent span enclosure).
+
 ## v1.1.0 — Hardened Cryptographic Plan-to-Apply Wrapper & 6-Plane Receipt Export (2026-12-28)
 
 ### Added

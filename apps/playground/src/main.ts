@@ -1,5 +1,6 @@
 import {
   PLANLATCH_SCENARIOS,
+  auditHclSource,
   auditPlan,
   evaluateShellCommandHook,
   generateEd25519KeyPair,
@@ -185,6 +186,82 @@ HOOK_EXAMPLES.forEach(([label, cmd]) => {
 });
 hookInput.addEventListener("input", evalHook);
 evalHook();
+
+const hclBadge = get("hcl-badge");
+const hclPresets = get("hcl-presets");
+const hclInput = get<HTMLTextAreaElement>("hcl-input");
+const hclFindings = get("hcl-findings");
+
+const HCL_SAMPLES: Array<[string, string]> = [
+  [
+    "Unsafe Prod .tf (4 Hazards)",
+    `terraform {
+  backend "local" {}
+}
+
+resource "aws_db_instance" "prod" {
+  engine                   = "postgres"
+  password                 = "HardcodedProdPass123!"
+  skip_final_snapshot      = true
+  delete_automated_backups = true
+  publicly_accessible      = true
+}`,
+  ],
+  [
+    "Hardened Prod .tf (0% FPR)",
+    `terraform {
+  backend "s3" {
+    bucket       = "acme-tfstate-prod"
+    use_lockfile = true
+  }
+}
+
+resource "aws_db_instance" "prod" {
+  engine                   = "postgres"
+  password                 = var.db_password
+  skip_final_snapshot      = false
+  delete_automated_backups = false
+  backup_retention_period  = 30
+  deletion_protection      = true
+  publicly_accessible      = false
+  lifecycle {
+    prevent_destroy = true
+  }
+}`,
+  ],
+];
+
+function evalHcl() {
+  const rep = auditHclSource(hclInput.value, "main.tf");
+  const tone = rep.verdict === "BLOCK" ? "bad" : rep.verdict === "HOLD_APPROVAL" ? "warn" : "good";
+  hclBadge.className = "pill " + tone;
+  hclBadge.textContent = `${rep.verdict} (${rep.blockCount}B/${rep.warnCount}W)`;
+  if (rep.findings.length === 0) {
+    hclFindings.replaceChildren(el("div", "status-box", "HCL2_ALLOW · 0 hazards across " + rep.blocksScanned + " HCL block(s) (0% FPR)."));
+  } else {
+    hclFindings.replaceChildren(
+      ...rep.findings.map((f) => {
+        const card = el("div", "finding " + f.severity);
+        const head = el("div", "row");
+        head.append(el("span", "pill " + (f.severity === "block" ? "bad" : "warn"), f.code), el("code", "", `${f.file}:${f.line} ${f.resource}`));
+        card.append(head, el("p", "", f.reason));
+        return card;
+      })
+    );
+  }
+}
+
+HCL_SAMPLES.forEach(([label, src]) => {
+  const b = el("button", "btn ghost", label) as HTMLButtonElement;
+  b.addEventListener("click", () => {
+    hclInput.value = src;
+    evalHcl();
+  });
+  hclPresets.append(b);
+});
+hclInput.value = HCL_SAMPLES[0]![1];
+hclInput.addEventListener("input", evalHcl);
+evalHcl();
 
 void runScenario(0).then(() => {
   get("engine-status").textContent = "Real @planlatch/core + Web Crypto Ed25519";

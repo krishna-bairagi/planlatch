@@ -129,7 +129,7 @@ Measured locally on **Bun 1.5.0 (`darwin/arm64`)** — run `bun run bench` or `b
 
 ## Pre-Release Security Verification
 
-- **43/43 deterministic tests passing (`6,825+` assertions)** across unit, adversarial precision corpus (**10 IaC disaster traps @ 100% recall + 8 clean prod controls @ 0% FPR**), loopback HTTP state-backend E2E, binary `.tfplan` TOCTOU pinning, `keygen`/`approve`/`apply`/`receipt export` E2E, seeded Mulberry32 property fuzzer, and **23 independent Staff Red-Team audit regressions (9 P0s + 14 P1s closed across v1.0.0–v1.1.0)**.
+- **52/52 deterministic tests passing (`6,890+` assertions)** across unit, adversarial precision corpus (**10 IaC disaster traps @ 100% recall + 8 clean prod controls @ 0% FPR**), O(n) HCL2 + `.tf.json` static auditor, W3C OTLP exporter, JSON-RPC 2.0 MCP server, loopback HTTP state-backend E2E, binary `.tfplan` TOCTOU pinning, `keygen`/`approve`/`apply`/`receipt export` E2E, seeded Mulberry32 property fuzzer, and **31 independent Staff Red-Team audit regressions (14 P0s + 17 P1s closed across v1.0.0–v1.2.0)**.
 - **Zero external runtime dependencies** in `@planlatch/core` and zero-mock browser playground.
 - **SLSA Build Provenance** signed GitHub Release artifacts + SHA-256 verified `install.sh`.
 

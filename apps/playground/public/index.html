@@ -77,12 +77,23 @@
             </label>
             <div id="hook-out" class="status-box" role="status"></div>
           </div>
+
+          <div class="card stack">
+            <div class="row between">
+              <h2>HCL2 Static IaC Auditor (v1.2.0 O(n))</h2>
+              <span class="pill" id="hcl-badge">PENDING</span>
+            </div>
+            <p class="muted">Audits raw <code>.tf</code> / <code>.tofu</code> source in-browser before <code>terraform plan</code> runs.</p>
+            <div class="row" id="hcl-presets"></div>
+            <textarea id="hcl-input" rows="8" spellcheck="false" class="mono"></textarea>
+            <div id="hcl-findings" class="stack"></div>
+          </div>
         </div>
       </section>
     </main>
 
     <footer class="wrap footer row between">
-      <span>PlanLatch v1.1.0 · Apache-2.0 · Zero-Docker Local-First IaC Airlock</span>
+      <span>PlanLatch v1.2.0 · Apache-2.0 · Zero-Docker Local-First IaC Airlock</span>
       <span class="muted">Plane 6 of the 6-Layer Autonomous Agent Safety Stack</span>
     </footer>
   </body>

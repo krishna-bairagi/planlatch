@@ -36,6 +36,14 @@ inputs:
     description: "Fail CI on HOLD_APPROVAL warnings as well as BLOCK"
     required: false
     default: "false"
+  hcl-path:
+    description: "Optional v1.2.0 path to Terraform/OpenTofu .tf/.tofu file or directory for O(n) static HCL2 safety auditing"
+    required: false
+    default: ""
+  hcl-sarif:
+    description: "Optional v1.2.0 SARIF 2.1.0 output path for static HCL2 audit findings"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -48,7 +56,7 @@ runs:
     - name: Install PlanLatch dependencies
       shell: bash
       working-directory: ${{ github.action_path }}
-      run: bun install --frozen-lockfile || bun install
+      run: bun install --frozen-lockfile
 
     - name: Run PlanLatch IaC Plan & Lineage Audit
       shell: bash
@@ -61,6 +69,8 @@ runs:
         PL_WORKSPACE: ${{ inputs.workspace }}
         PL_SARIF: ${{ inputs.sarif }}
         PL_STRICT: ${{ inputs.strict }}
+        PL_HCL_PATH: ${{ inputs.hcl-path }}
+        PL_HCL_SARIF: ${{ inputs.hcl-sarif }}
         PL_ACTION_PATH: ${{ github.action_path }}
         PL_WORKSPACE_DIR: ${{ github.workspace }}
       run: |
@@ -73,8 +83,13 @@ runs:
         if [ -n "$PL_STATE" ]; then
           ARGS+=(--state "$(resolve_path "$PL_STATE")")
         fi
-        if [ -n "$PL_LOCK" ] && [ -f "$(resolve_path "$PL_LOCK")" ]; then
-          ARGS+=(--lock "$(resolve_path "$PL_LOCK")")
+        if [ -n "$PL_LOCK" ]; then
+          LOCK_PATH="$(resolve_path "$PL_LOCK")"
+          if [ ! -f "$LOCK_PATH" ]; then
+            echo "Fail-closed: configured lineage lock file not found at $LOCK_PATH" >&2
+            exit 2
+          fi
+          ARGS+=(--lock "$LOCK_PATH")
         fi
         if [ -n "$PL_SCHEMA" ]; then
           ARGS+=(--schema "$(resolve_path "$PL_SCHEMA")")
@@ -87,3 +102,13 @@ runs:
         fi
         cd "$PL_ACTION_PATH"
         bun run --no-env-file "$PL_ACTION_PATH/packages/cli/src/index.ts" "${ARGS[@]}"
+        if [ -n "$PL_HCL_PATH" ]; then
+          HCL_ARGS=(audit-hcl "$(resolve_path "$PL_HCL_PATH")")
+          if [ -n "$PL_HCL_SARIF" ]; then
+            HCL_ARGS+=(--sarif "$(resolve_path "$PL_HCL_SARIF")")
+          fi
+          if [ "$PL_STRICT" = "true" ]; then
+            HCL_ARGS+=(--strict)
+          fi
+          bun run --no-env-file "$PL_ACTION_PATH/packages/cli/src/index.ts" "${HCL_ARGS[@]}"
+        fi
