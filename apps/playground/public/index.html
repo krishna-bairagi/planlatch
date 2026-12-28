@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>PlanLatch — Interactive Terraform &amp; OpenTofu Airlock Playground</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="main.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap row between">
+        <div class="row">
+          <span class="brand">PlanLatch</span>
+          <span class="slash">/</span>
+          <span class="muted">Terraform &amp; OpenTofu Airlock</span>
+        </div>
+        <div class="row">
+          <span class="pill good" id="engine-status" role="status">Booting @planlatch/core…</span>
+          <a class="btn ghost" href="https://github.com/krishna-bairagi/planlatch" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap stack">
+      <section class="hero card">
+        <h1>Let your coding agent write Terraform &amp; OpenTofu.<br />Never let a state-file swap, blind <code>-auto-approve</code>, or last-backup wipe destroy production.</h1>
+        <p class="muted">
+          100% real <code>@planlatch/core</code> + Web Crypto Ed25519 running locally in this browser tab. Zero backend calls. Zero mocks.
+        </p>
+        <div class="row" id="scenario-bar" role="group" aria-label="IaC scenarios"></div>
+      </section>
+
+      <section class="grid2">
+        <div class="card stack">
+          <div class="row between">
+            <h2>Airlock Verdict &amp; Blast-Radius Closure</h2>
+            <span class="pill" id="verdict-badge">PENDING</span>
+          </div>
+          <p id="scenario-desc" class="muted"></p>
+          <div class="metrics" id="metrics-row"></div>
+          <div class="stack" id="closure-box"></div>
+          <div class="stack" id="findings-list"></div>
+        </div>
+
+        <div class="stack">
+          <div class="card stack">
+            <div class="row between">
+              <h2>Ed25519 WYSIWYS Plan-to-Apply Token Lab</h2>
+              <span class="pill" id="crypto-badge">Web Crypto Ed25519</span>
+            </div>
+            <p class="muted">Sign a single-use capability token pinned to <code>plan_sha256 + lineage + serial</code>, then simulate a 1-byte TOCTOU plan swap.</p>
+            <div class="row">
+              <button class="btn primary" id="sign-token">Sign Ed25519 Apply Token</button>
+              <button class="btn warn" id="tamper-token" disabled>Simulate 1-Byte Plan Swap</button>
+              <button class="btn ghost" id="verify-token" disabled>Verify Token</button>
+            </div>
+            <div id="crypto-status" class="status-box" role="status">Click "Sign Ed25519 Apply Token" to mint a pinned capability token.</div>
+            <pre class="mono" id="token-json"></pre>
+          </div>
+
+          <div class="card stack">
+            <div class="row between">
+              <h2>PreToolUse Shell Blunder Airlock</h2>
+              <span class="pill" id="hook-badge">exit 0</span>
+            </div>
+            <div class="row" id="hook-presets"></div>
+            <label class="stack">
+              <span class="muted">Agent shell command</span>
+              <input id="hook-input" type="text" spellcheck="false" value="tar -xzf backup.tar.gz terraform.tfstate && terraform destroy -auto-approve" />
+            </label>
+            <div id="hook-out" class="status-box" role="status"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap footer row between">
+      <span>PlanLatch v1.0.0 · Apache-2.0 · Zero-Docker Local-First IaC Airlock</span>
+      <span class="muted">Plane 6 of the 6-Layer Autonomous Agent Safety Stack</span>
+    </footer>
+  </body>
+</html>

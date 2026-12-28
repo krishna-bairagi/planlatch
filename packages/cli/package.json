@@ -1,0 +1,12 @@
+{
+  "name": "planlatch",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "planlatch": "./src/index.ts"
+  },
+  "dependencies": {
+    "@planlatch/core": "workspace:*",
+    "@planlatch/daemon": "workspace:*"
+  }
+}

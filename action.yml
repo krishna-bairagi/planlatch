@@ -1,0 +1,89 @@
+name: "PlanLatch Terraform & OpenTofu Airlock"
+description: "Audit Terraform/OpenTofu binary or JSON plans for state-lineage swaps, backup-independence cuts, KMS crypto-shredding, and two-step safety weakening with SARIF 2.1.0 output."
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  plan:
+    description: "Path to binary `.tfplan` archive or `plan.json` file"
+    required: true
+  plan-json:
+    description: "Companion `terraform show -json <plan>` file when `plan` is a binary `.tfplan` archive"
+    required: false
+    default: ""
+  state:
+    description: "Optional explicit Terraform state JSON file"
+    required: false
+    default: ""
+  lock:
+    description: "Path to git-committed `.planlatch/lineage.lock` file"
+    required: false
+    default: ".planlatch/lineage.lock"
+  schema:
+    description: "Optional `terraform providers schema -json` file for full provider sensitive-attribute redaction"
+    required: false
+    default: ""
+  workspace:
+    description: "Terraform/OpenTofu workspace name"
+    required: false
+    default: "default"
+  sarif:
+    description: "Optional output path for SARIF 2.1.0 report"
+    required: false
+    default: "planlatch.sarif"
+  strict:
+    description: "Fail CI on HOLD_APPROVAL warnings as well as BLOCK"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: "1.5.0"
+
+    - name: Install PlanLatch dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: bun install --frozen-lockfile || bun install
+
+    - name: Run PlanLatch IaC Plan & Lineage Audit
+      shell: bash
+      env:
+        PL_PLAN: ${{ inputs.plan }}
+        PL_PLAN_JSON: ${{ inputs.plan-json }}
+        PL_STATE: ${{ inputs.state }}
+        PL_LOCK: ${{ inputs.lock }}
+        PL_SCHEMA: ${{ inputs.schema }}
+        PL_WORKSPACE: ${{ inputs.workspace }}
+        PL_SARIF: ${{ inputs.sarif }}
+        PL_STRICT: ${{ inputs.strict }}
+        PL_ACTION_PATH: ${{ github.action_path }}
+        PL_WORKSPACE_DIR: ${{ github.workspace }}
+      run: |
+        set -euo pipefail
+        resolve_path() { [[ "$1" = /* ]] && echo "$1" || echo "$PL_WORKSPACE_DIR/$1"; }
+        ARGS=(check "$(resolve_path "$PL_PLAN")" --workspace "$PL_WORKSPACE")
+        if [ -n "$PL_PLAN_JSON" ]; then
+          ARGS+=(--plan-json "$(resolve_path "$PL_PLAN_JSON")")
+        fi
+        if [ -n "$PL_STATE" ]; then
+          ARGS+=(--state "$(resolve_path "$PL_STATE")")
+        fi
+        if [ -n "$PL_LOCK" ] && [ -f "$(resolve_path "$PL_LOCK")" ]; then
+          ARGS+=(--lock "$(resolve_path "$PL_LOCK")")
+        fi
+        if [ -n "$PL_SCHEMA" ]; then
+          ARGS+=(--schema "$(resolve_path "$PL_SCHEMA")")
+        fi
+        if [ -n "$PL_SARIF" ]; then
+          ARGS+=(--sarif "$(resolve_path "$PL_SARIF")")
+        fi
+        if [ "$PL_STRICT" = "true" ]; then
+          ARGS+=(--strict)
+        fi
+        cd "$PL_ACTION_PATH"
+        bun run --no-env-file "$PL_ACTION_PATH/packages/cli/src/index.ts" "${ARGS[@]}"

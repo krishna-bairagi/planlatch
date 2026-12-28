@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-matrix:
+    name: Typecheck, Unit, Corpus, Fuzz & E2E (Ubuntu · Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile || bun install
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run bench
+      - run: bun packages/cli/src/index.ts demo
+
+  bundle-verify:
+    name: Build Standalone CLI & Zero-Mock Playground Bundles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile || bun install
+      - run: bun run build:cli
+      - run: bun run build:playground
+      - name: Verify built standalone CLI & browser bundles
+        run: |
+          set -euo pipefail
+          test -s dist/planlatch.js
+          test -s apps/playground/public/main.js
+          test "$(bun dist/planlatch.js --version)" = "1.0.0"
+          bun dist/planlatch.js demo
