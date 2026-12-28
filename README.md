@@ -147,6 +147,7 @@ PlanLatch serves as **Plane 6 (Infrastructure / IaC Airlock)** alongside five co
 | **Plane 4** | [IdemSeal](https://github.com/krishna-bairagi/idemseal) | Outbound Payment / Webhook Idempotency & Budget Airlock | [idemseal-playground](https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app) |
 | **Plane 5** | [DomClamp](https://github.com/krishna-bairagi/domclamp) | Browser DOM, WebMCP & Cross-Plane Receipt Verifier | [domclamp-playground](https://domclamp-playground-krishna-bairagis-projects-3d510404.vercel.app) |
 | **Plane 6** | **PlanLatch** (this repo) | Terraform & OpenTofu State-Lineage, Backup-Cut & Apply Airlock | [planlatch-playground](https://planlatch-playground-krishna-bairagis-projects-3d510404.vercel.app) |
+| **Plane 7** | [RefLatch](https://github.com/krishna-bairagi/reflatch) | npm / PyPI / Git Outbound Release & Artifact Airlock | [reflatch-playground](https://reflatch-playground-krishna-bairagis-projects-3d510404.vercel.app) |
 
 ## License
 
