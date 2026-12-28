@@ -33,11 +33,41 @@ import {
   type TfProviderSchemaJson,
   type TfStateJson,
 } from "@planlatch/core";
-import { pinBinaryPlanFile, PlanLatchHttpBackend, PlanLatchStore } from "@planlatch/daemon";
+import { join } from "node:path";
+import {
+  approvePlanArtifact,
+  executeApprovedApply,
+  getPlanLatchHomeDir,
+  loadApproverKeyFile,
+  pinBinaryPlanFile,
+  PlanLatchHttpBackend,
+  PlanLatchStore,
+  writeApproverKeyFile,
+  writeSecretFileAtomic,
+} from "@planlatch/daemon";
+import type { SignedPlanCapabilityToken } from "@planlatch/core";
 
-const VERSION = "1.0.0";
-const BOOLEAN_FLAGS = new Set(["json", "strict", "stdin", "help", "version", "lineage-only"]);
-const VALUE_FLAGS = new Set(["cmd", "state", "lock", "schema", "workspace", "sarif", "plan-json", "out", "protect", "port", "approver-fp", "read-password"]);
+const VERSION = "1.1.0";
+const BOOLEAN_FLAGS = new Set(["json", "strict", "stdin", "help", "version", "lineage-only", "force-override", "dry-run", "force", "allow-custom-bin"]);
+const VALUE_FLAGS = new Set([
+  "cmd",
+  "state",
+  "lock",
+  "schema",
+  "workspace",
+  "sarif",
+  "plan-json",
+  "out",
+  "protect",
+  "port",
+  "approver-fp",
+  "read-password",
+  "key",
+  "token",
+  "ttl",
+  "reason",
+  "bin",
+]);
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
   const positional: string[] = [];
@@ -89,8 +119,14 @@ Never let a state-file swap, blind -auto-approve, or last-backup wipe destroy pr
 Usage:
   planlatch demo                                        Run instant (<1s) zero-Docker DataTalks.Club replay + Ed25519 tamper demo
   planlatch init --state <terraform.tfstate> [opts]     Generate git-committable .planlatch/lineage.lock (ZERO secrets!)
+  planlatch keygen [--out <approver.key.json>]          Generate 0600 Ed25519 approver keypair & print pinned 64-hex fingerprint
   planlatch check <plan.bin|plan.json|-> [opts]         Audit binary .tfplan zip (+ --plan-json), JSON plan, or stdin (-)
                                                         Options: --plan-json <f> --lineage-only --state <f> --lock <f> --schema <f> --workspace <w> --sarif <out> --json --strict
+  planlatch approve <plan.bin> --plan-json <f> --key <k> Mint pinned single-use Ed25519 WYSIWYS apply capability token
+                                                        Options: --workspace <w> --lock <f> --ttl <sec> --out <token.json> --force-override --reason <txt>
+  planlatch apply <plan.bin> --token <t> --approver-fp <fp> Pin plan via O_NOFOLLOW, verify token, burn nonce & apply safely
+                                                        Options: --workspace <w> --bin <terraform|tofu|/path> --dry-run
+  planlatch receipt export [--out <receipt.json>]       Export latest signed planlatch.receipt.v1 (for 6-Plane DomClamp verification)
   planlatch hook check (--cmd "<cmd>" | --stdin)        Evaluate Claude Code / Codex / OpenCode PreToolUse shell command (exit 2 blocks)
   planlatch reconcile [--workspace <w>]                 Operator recovery for orphaned/crashed apply locks
   planlatch backend [--port 7781] [--workspace <w>]     Start optional cooperative loopback HTTP state-backend latch
@@ -421,6 +457,166 @@ export async function main(argv: string[] = process.argv.slice(2), cwd: string =
       console.error(res.reason);
     }
     return res.exitCode;
+  }
+
+  if (cmd === "keygen") {
+    const kp = await generateEd25519KeyPair();
+    // P1-5 FIX: Default approver key OUTSIDE agent workspace cwd (~/.planlatch/approver.key.json), refuse overwrite unless --force!
+    const outPath = typeof flags.out === "string" ? resolve(cwd, flags.out) : join(getPlanLatchHomeDir(), "approver.key.json");
+    try {
+      writeApproverKeyFile(outPath, kp, { force: flags.force === true });
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 2;
+    }
+    if (flags.json === true) {
+      console.log(JSON.stringify({ keyPath: outPath, fingerprint: kp.fingerprint, publicKeyHex: kp.publicKeyHex }, null, 2));
+    } else {
+      console.log(`Generated mode-0600 Ed25519 approver keypair -> ${outPath}`);
+      console.log(`Pinned Fingerprint (64-hex): ${kp.fingerprint}`);
+    }
+    return 0;
+  }
+
+  if (cmd === "approve") {
+    const planBinArg = positional[1];
+    const planJsonArg = typeof flags["plan-json"] === "string" ? flags["plan-json"] : "";
+    const keyArg = typeof flags.key === "string" ? flags.key : "";
+    if (!planBinArg || !planJsonArg || !keyArg) {
+      console.error("Usage: planlatch approve <plan.bin> --plan-json <plan.json> --key <approver.key.json> [--workspace <w>] [--lock <f>] [--ttl 300] [--out token.json] [--force-override --reason <txt>]");
+      return 2;
+    }
+    const workspace = typeof flags.workspace === "string" ? flags.workspace : "default";
+    const explicitLock = typeof flags.lock === "string";
+    const lockPath = resolve(cwd, explicitLock ? (flags.lock as string) : ".planlatch/lineage.lock");
+    if (explicitLock && !existsSync(lockPath)) {
+      console.error(`Lineage lock file not found: ${lockPath}`);
+      return 2;
+    }
+    const lockFile: LineageLockFile | null = existsSync(lockPath)
+      ? (JSON.parse(readFileSync(lockPath, "utf8")) as LineageLockFile)
+      : null;
+
+    let stateOverride: TfStateJson | null = null;
+    if (typeof flags.state === "string") {
+      const absState = resolve(cwd, flags.state);
+      if (!existsSync(absState)) {
+        console.error(`State file not found: ${absState}`);
+        return 2;
+      }
+      stateOverride = JSON.parse(readFileSync(absState, "utf8")) as TfStateJson;
+    }
+
+    let approverKey;
+    try {
+      approverKey = loadApproverKeyFile(resolve(cwd, keyArg));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 2;
+    }
+
+    const store = await PlanLatchStore.open(cwd);
+    try {
+      const res = await approvePlanArtifact({
+        planBinPath: resolve(cwd, planBinArg),
+        planJsonPath: resolve(cwd, planJsonArg),
+        workspace,
+        approverKey,
+        store,
+        lockFile,
+        stateOverride,
+        ttlSeconds: typeof flags.ttl === "string" ? Number(flags.ttl) : 300,
+        forceOverride: flags["force-override"] === true,
+        overrideReason: typeof flags.reason === "string" ? flags.reason : undefined,
+      });
+      if (!res.ok) {
+        console.error(res.reason);
+        return 2;
+      }
+      const tokenOut = resolve(cwd, typeof flags.out === "string" ? flags.out : "planlatch.token.json");
+      writeSecretFileAtomic(tokenOut, JSON.stringify(res.token, null, 2) + "\n", { force: true });
+      if (flags.json === true) {
+        console.log(JSON.stringify({ tokenPath: tokenOut, token: res.token, verdict: res.report.verdict }, null, 2));
+      } else {
+        console.log(`Approved plan -> ${tokenOut}`);
+        console.log(`  Workspace:   ${workspace} | Verdict: ${res.report.verdict} | Planned addresses: ${res.report.plannedAddresses.length}`);
+        console.log(`  Plan SHA256: ${res.token.payload.planSha256}`);
+        console.log(`  Approver FP: ${res.token.keyFingerprint}`);
+      }
+      return 0;
+    } finally {
+      store.close();
+    }
+  }
+
+  if (cmd === "apply") {
+    const planBinArg = positional[1];
+    const tokenArg = typeof flags.token === "string" ? flags.token : "";
+    const approverFp = typeof flags["approver-fp"] === "string" ? flags["approver-fp"] : "";
+    if (!planBinArg || !tokenArg || !approverFp) {
+      console.error("Usage: planlatch apply <plan.bin> --token <token.json> --approver-fp <64hex> [--workspace <w>] [--bin terraform|tofu|/path] [--dry-run]");
+      return 2;
+    }
+    const absToken = resolve(cwd, tokenArg);
+    if (!existsSync(absToken)) {
+      console.error(`Capability token file not found: ${absToken}`);
+      return 2;
+    }
+    const token = JSON.parse(readFileSync(absToken, "utf8")) as SignedPlanCapabilityToken;
+    // P1-4 FIX: NEVER derive expectedWorkspace from untrusted token.payload.workspace!
+    const workspace = typeof flags.workspace === "string" ? flags.workspace : "default";
+    const store = await PlanLatchStore.open(cwd);
+    try {
+      const res = await executeApprovedApply({
+        planBinPath: resolve(cwd, planBinArg),
+        token,
+        pinnedApproverFingerprint: approverFp,
+        workspace,
+        store,
+        cwd,
+        iacBin: typeof flags.bin === "string" ? flags.bin : "terraform",
+        allowCustomBinPath: flags["allow-custom-bin"] === true,
+        dryRun: flags["dry-run"] === true,
+      });
+      if (!res.ok) {
+        console.error(res.reason);
+        return res.exitCode;
+      }
+      if (flags.json === true) {
+        console.log(JSON.stringify(res, null, 2));
+      } else if (res.dryRun) {
+        console.log(res.stdout);
+      } else {
+        console.log(`PlanLatch Apply VERIFIED & COMPLETED (receipt=${res.receipt!.payload.receiptId}, seq=${res.receipt!.payload.seq}, fp=${res.receipt!.keyFingerprint.slice(0, 16)}…)`);
+        if (res.stdout.trim()) console.log(res.stdout.trim());
+      }
+      return 0;
+    } finally {
+      store.close();
+    }
+  }
+
+  if (cmd === "receipt" && positional[1] === "export") {
+    const store = await PlanLatchStore.open(cwd);
+    try {
+      const list = store.listReceipts(1);
+      if (list.length === 0) {
+        console.error("No signed PlanLatch receipts found in local ledger.");
+        return 2;
+      }
+      const latest = list[0]!;
+      if (typeof flags.out === "string") {
+        const outPath = resolve(cwd, flags.out);
+        mkdirSync(dirname(outPath), { recursive: true });
+        writeFileSync(outPath, JSON.stringify(latest, null, 2) + "\n", "utf8");
+        console.log(`Exported signed planlatch.receipt.v1 (${latest.payload.receiptId}) -> ${outPath}`);
+      } else {
+        console.log(JSON.stringify(latest, null, 2));
+      }
+      return 0;
+    } finally {
+      store.close();
+    }
   }
 
   if (cmd === "reconcile") {

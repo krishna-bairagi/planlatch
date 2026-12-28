@@ -170,7 +170,7 @@ export class PlanLatchStore {
 
       CREATE TABLE IF NOT EXISTS burned_nonces (
         nonce TEXT PRIMARY KEY,
-        token_id TEXT NOT NULL,
+        token_id TEXT NOT NULL UNIQUE,
         burned_at_ms INTEGER NOT NULL
       );
 
@@ -266,6 +266,79 @@ export class PlanLatchStore {
 
   isNonceBurned(nonce: string): boolean {
     return this.db.query(`SELECT nonce FROM burned_nonces WHERE nonce = ?1`).get(nonce) !== null;
+  }
+
+  /**
+   * Atomically verifies any local `approved_manifests` record (workspace, nonce, plan_sha256, lineage,
+   * expected_serial, expected_state_sha256, planned_addresses, expiry) AND burns both `nonce` and `token_id`
+   * inside ONE `BEGIN IMMEDIATE` transaction (P1-3 hardened!).
+   */
+  burnApplyNonce(params: {
+    nonce: string;
+    tokenId: string;
+    workspace: string;
+    planSha256: string;
+    lineage: string;
+    expectedSerial: number;
+    expectedStateSha256: string;
+    plannedAddresses: string[];
+    nowMs?: number;
+  }): { ok: true } | { ok: false; reason: string } {
+    const now = params.nowMs ?? Date.now();
+    this.db.run("BEGIN IMMEDIATE;");
+    try {
+      const burnedNonce = this.db.query(`SELECT nonce FROM burned_nonces WHERE nonce = ?1`).get(params.nonce);
+      if (burnedNonce) {
+        this.db.run("ROLLBACK;");
+        return {
+          ok: false,
+          reason: `Capability token nonce '${params.nonce}' was already consumed (single-use anti-replay).`,
+        };
+      }
+      const burnedTok = this.db.query(`SELECT token_id FROM burned_nonces WHERE token_id = ?1`).get(params.tokenId);
+      if (burnedTok) {
+        this.db.run("ROLLBACK;");
+        return {
+          ok: false,
+          reason: `Capability tokenId '${params.tokenId}' was already consumed (single-use anti-replay).`,
+        };
+      }
+
+      const manifestRow = this.db
+        .query(`SELECT * FROM approved_manifests WHERE token_id = ?1`)
+        .get(params.tokenId) as Record<string, unknown> | null;
+      if (manifestRow) {
+        const expectedAddrsJson = JSON.stringify(params.plannedAddresses);
+        if (
+          String(manifestRow.workspace) !== params.workspace ||
+          String(manifestRow.nonce) !== params.nonce ||
+          String(manifestRow.plan_sha256) !== params.planSha256 ||
+          String(manifestRow.lineage) !== params.lineage ||
+          Number(manifestRow.expected_serial) !== params.expectedSerial ||
+          String(manifestRow.expected_state_sha256) !== params.expectedStateSha256 ||
+          String(manifestRow.planned_addresses_json) !== expectedAddrsJson
+        ) {
+          this.db.run("ROLLBACK;");
+          return {
+            ok: false,
+            reason: "Local approved_manifests record diverges from submitted capability token / pinned binary plan.",
+          };
+        }
+        if (now > Number(manifestRow.expires_at_ms)) {
+          this.db.run("ROLLBACK;");
+          return { ok: false, reason: "Local approved_manifests record has expired." };
+        }
+      }
+
+      this.db
+        .query(`INSERT INTO burned_nonces (nonce, token_id, burned_at_ms) VALUES (?1, ?2, ?3)`)
+        .run(params.nonce, params.tokenId, now);
+      this.db.run("COMMIT;");
+      return { ok: true };
+    } catch (err) {
+      try { this.db.run("ROLLBACK;"); } catch {}
+      throw err;
+    }
   }
 
   /**

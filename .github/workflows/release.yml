@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           bun run build:cli
-          test "$(bun dist/planlatch.js --version)" = "1.0.0"
+          test "$(bun dist/planlatch.js --version)" = "1.1.0"
           bun dist/planlatch.js demo
           mkdir -p release-assets
           cp dist/planlatch.js release-assets/planlatch.js

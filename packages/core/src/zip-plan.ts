@@ -330,7 +330,15 @@ export async function inspectBinaryTfPlan(bytes: Uint8Array): Promise<ExtractedB
     } catch {
       return { isZip: false, encryptedOpaque: false, planZipSha256, members, error: `Malformed JSON inside ZIP member '${name}'.` };
     }
-    if (!parsed || typeof parsed !== "object" || typeof parsed.lineage !== "string") {
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      typeof parsed.lineage !== "string" ||
+      parsed.lineage.trim().length === 0 ||
+      typeof parsed.serial !== "number" ||
+      !Number.isInteger(parsed.serial) ||
+      parsed.serial < 0
+    ) {
       return { isZip: false, encryptedOpaque: false, planZipSha256, members, error: `Invalid Terraform state object in ZIP member '${name}'.` };
     }
 

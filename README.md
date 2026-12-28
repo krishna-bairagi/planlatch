@@ -43,6 +43,12 @@ rm /tmp/current.tfstate
 terraform plan -out=plan.bin
 terraform show -json plan.bin > plan.json
 planlatch check plan.bin --plan-json plan.json --workspace prod --sarif planlatch.sarif
+
+# 4. Generate an isolated Ed25519 approver keypair (~/.planlatch/approver.key.json), approve, apply & export a 6-Plane receipt
+planlatch keygen
+planlatch approve plan.bin --plan-json plan.json --key ~/.planlatch/approver.key.json --workspace prod --out tok.json
+planlatch apply plan.bin --token tok.json --approver-fp <64-hex-fingerprint> --workspace prod
+planlatch receipt export --out planlatch.receipt.json
 ```
 
 ---
@@ -123,7 +129,7 @@ Measured locally on **Bun 1.5.0 (`darwin/arm64`)** — run `bun run bench` or `b
 
 ## Pre-Release Security Verification
 
-- **42/42 deterministic tests passing (`6,791` assertions)** across unit, adversarial precision corpus (**10 IaC disaster traps @ 100% recall + 8 clean prod controls @ 0% FPR**), loopback HTTP state-backend E2E, binary `.tfplan` TOCTOU pinning, seeded Mulberry32 property fuzzer, and **14 pre-release independent Staff Red-Team audit regressions (6 P0s + 8 P1s closed prior to `v1.0.0`)**.
+- **43/43 deterministic tests passing (`6,825+` assertions)** across unit, adversarial precision corpus (**10 IaC disaster traps @ 100% recall + 8 clean prod controls @ 0% FPR**), loopback HTTP state-backend E2E, binary `.tfplan` TOCTOU pinning, `keygen`/`approve`/`apply`/`receipt export` E2E, seeded Mulberry32 property fuzzer, and **23 independent Staff Red-Team audit regressions (9 P0s + 14 P1s closed across v1.0.0–v1.1.0)**.
 - **Zero external runtime dependencies** in `@planlatch/core` and zero-mock browser playground.
 - **SLSA Build Provenance** signed GitHub Release artifacts + SHA-256 verified `install.sh`.
 

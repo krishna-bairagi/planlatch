@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.0 — Hardened Cryptographic Plan-to-Apply Wrapper & 6-Plane Receipt Export (2026-12-28)
+
+### Added
+- **End-to-End Plan-to-Apply CLI Airlock (`planlatch keygen`, `approve`, `apply`, `receipt export`):**
+  - `planlatch keygen` writes a mode-`0600` Ed25519 approver keypair outside the agent workspace (`~/.planlatch/approver.key.json`) with `--force` overwrite guard.
+  - `planlatch approve` pins binary `.tfplan` via `O_NOFOLLOW | O_NONBLOCK`, cross-verifies `tfstate-prev` resource parity against `--plan-json`, refuses `BLOCK` plans unless `--force-override --reason "..."` is supplied, mints a single-use Ed25519 WYSIWYS capability token (`0600` atomic write), and persists an immutable `approved_manifests` record.
+  - `planlatch apply` pins the target binary `.tfplan`, verifies the pinned Ed25519 token against `(plan_sha256, lineage, serial, state_sha256)`, atomically verifies the full manifest and burns both `nonce` and `token_id` in `BEGIN IMMEDIATE`, executes validated `terraform`/`tofu` with an allowlisted scrubbed `env` + explicit `"-lock=true"` + `shell: false`, and appends a hash-chained `planlatch.receipt.v1`.
+  - `planlatch receipt export` exports the latest signed `planlatch.receipt.v1` ready for native Plane 6 verification in [DomClamp v2.1.0](https://github.com/krishna-bairagi/domclamp).
+
+### Security Hardening (2nd Independent Red-Team Audit — 9/9 Findings Closed: 3 P0 + 6 P1)
+- Closed `P0-1` (allowlisted child `env` scrubbing `TF_CLI_ARGS*`/`TF_CLI_CONFIG_FILE`/`TF_REATTACH_PROVIDERS`/`LD_*`/`DYLD_*` + explicit `-lock=true` + explicit `cwd`), `P0-2` (fail closed on missing `tfstate-prev`), `P0-3` (`tfstate-prev` managed-resource parity check against `--plan-json`), `P1-1` (sanitized `PATH` & allowlisted `--bin` resolved before burning nonce), `P1-2` (read-only `--dry-run` that never burns nonces or mints fake `ALLOW` receipts), `P1-3` (`UNIQUE(token_id)` + full manifest validation in `BEGIN IMMEDIATE`), `P1-4` (never default `--workspace` from untrusted token payload), `P1-5` (approver key outside `cwd` + atomic `0600` temp+rename), and `P1-6` (`O_NOFOLLOW | O_NONBLOCK` + mode `0600` + live Ed25519 private->public->fingerprint derivation in `loadApproverKeyFile`).
+
 ## v1.0.0 — General Availability (2026-12-28)
 
 ### Core & Protocol Engine (`@planlatch/core`)

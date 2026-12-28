@@ -7,3 +7,6 @@ dist/
 *.tfstate.backup
 *.tfplan
 release-assets/
+*.key.json
+planlatch.token.json
+.planlatch-approver.key.json
